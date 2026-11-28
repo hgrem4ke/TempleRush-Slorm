@@ -54,7 +54,8 @@ The price paid for each rank is recorded, so a later change of prices never cost
 Going down a rank gives the room back, from the next floor on.
 
 **During a floor**, a line under the timer tells you what the upgrade did, for as long as you play it:
-"-2 rooms: 4 instead of 6", "... (minimum reached)" or "No room removed: already at the minimum".
+"-2 rooms: 4 instead of 6" or "No room removed: already at the minimum (3 rooms)". The same message also appears in the
+middle of the screen for the first 3 seconds of the floor.
 
 The **Language** selector at the top of the page changes its language (it is remembered; the first
 time it follows the language of Windows). Esc, the X button or a click outside the page closes it.
@@ -83,6 +84,10 @@ reached is kept, so walking to the altar and picking up the Slorm costs you noth
 | `NEXT FLOOR +3` | after the clear: the bonus you got (shown for 6 seconds) |
 
 It only shows in the Slorm Temple, not in the Battlefield or the Great Forge.
+
+**When the countdown freezes** (last room cleared), the frame flashes in the color of its bonus: a bright band sweeps it
+from left to right, with a glow and sparks, and "OK" appears. At the same time it **pops up in the middle of the screen**,
+over a blurred and darkened background, stays there for 4 seconds, then goes back to its place on the right.
 
 **Boss floors.** The game has a boss every 50 floors (50, 100 and 150) and starts a run on your highest floor. A
 bonus never carries you past a boss floor: it stops one floor before, so you can play the boss and get its artifact.
@@ -124,6 +129,11 @@ Visual Studio 2022 or newer, with "Desktop development with C++". Open `TempleRu
 **Release / x64**. The Aurie and YYToolkit v5.0.0c headers are in `include/`.
 
 ## Changelog
+
+### 1.3.2
+- When the countdown freezes, the frame flashes in the color of its bonus (a bright band, a glow and sparks) and "OK" appears.
+- At the same time the frame pops up in the middle of the screen, over a blurred and darkened background, for 4 seconds, then goes back to the right.
+- The message about the rooms removed is also shown in the middle of the screen for the first 3 seconds of the floor, with spaced letters, and no longer says "(minimum reached)".
 
 ### 1.3.1
 - The switch is now a gold-framed **Temple rush** box (the game's own frame and font) on the NPC's portrait, centered on it.

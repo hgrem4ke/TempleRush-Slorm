@@ -247,7 +247,8 @@ static void ApplyPendingJump()
         g_Yytk->CallBuiltin("variable_global_set", { "next_floor_jump", RValue(wanted) });
 }
 
-static CInstance* g_DrawSelf = nullptr;     // an instance of the game's UI, to run the game's text scripts
+static CInstance* g_DrawSelf = nullptr;
+static double g_TextShadow = 1.0;           // the last number of the game's text call, next to the shadow color: 1 normal, 0 to try without shadow     // an instance of the game's UI, to run the game's text scripts
 
 static void RunRoomUi();
 static void DrawPageIfOpen(int Tag);
@@ -414,19 +415,110 @@ static const char* Tr(const char* English, const char* French);
 
 // The game's own text script (its fonts are sized for the UI scale, so the letters stay sharp) drawn in white through a
 // flat color: gpu fog gives all the text, shadow included, the color of the tier. Centered on X, Y.
-static void ColoredText(double X, double Y, const char* Text, const char* Font, int R, int G, int B)
+static void ColoredText(double X, double Y, const char* Text, const char* Font, int R, int G, int B, double Shadow = 1.0)
 {
+    g_TextShadow = Shadow;
     const double color = static_cast<double>(R | (G << 8) | (B << 16));
     g_Yytk->CallBuiltin("gpu_set_fog", { RValue(true), RValue(color), RValue(0.0), RValue(1.0) });
     GText(X, Y, Text, Font, "white", 1);
     g_Yytk->CallBuiltin("gpu_set_fog", { RValue(false), RValue(0.0), RValue(0.0), RValue(1.0) });
+    g_TextShadow = 1.0;
+}
+
+static double GTextWidth(const char* Content, const char* Font, double S);
+
+// The same, letter by letter with some extra space between the letters (the game's font is tight at these sizes).
+// Spacing is in pixels. The text is cut into UTF-8 characters; the width of each one comes from the game's own measure.
+static void SpacedText(double X, double Y, const char* Text, const char* Font, int R, int G, int B, double Spacing)
+{
+    static std::map<std::string, double> widths;
+
+    std::vector<std::string> letters;
+    for (const unsigned char* c = reinterpret_cast<const unsigned char*>(Text); *c;)
+    {
+        const int length = (*c >= 0xF0) ? 4 : (*c >= 0xE0) ? 3 : (*c >= 0xC0) ? 2 : 1;
+        std::string letter;
+        for (int i = 0; i < length && c[i]; i++)
+            letter += static_cast<char>(c[i]);
+        c += letter.size();
+        letters.push_back(letter);
+    }
+    if (letters.empty())
+        return;
+
+    std::vector<double> advance;
+    double total = 0.0;
+    for (const std::string& letter : letters)
+    {
+        const std::string key = std::string(Font) + "|" + letter;
+        auto found = widths.find(key);
+        if (found == widths.end())
+            found = widths.emplace(key, GTextWidth(letter.c_str(), Font, 1.0)).first;
+        advance.push_back(found->second);
+        total += found->second;
+    }
+    total += Spacing * static_cast<double>(letters.size() - 1);
+
+    const double color = static_cast<double>(R | (G << 8) | (B << 16));
+    g_Yytk->CallBuiltin("gpu_set_fog", { RValue(true), RValue(color), RValue(0.0), RValue(1.0) });
+    double x = X - total / 2.0;
+    for (size_t i = 0; i < letters.size(); i++)
+    {
+        GText(x, Y, letters[i].c_str(), Font, "white", 0);
+        x += advance[i] + Spacing;
+    }
+    g_Yytk->CallBuiltin("gpu_set_fog", { RValue(false), RValue(0.0), RValue(0.0), RValue(1.0) });
 }
 
 // The timer: a frame like the title of an item, with "NEXT FLOOR +N  m:ss" centered in it, in the color of the tier.
-static void DrawPanel(const char* Text, int Bonus)
+static void FillRect(double X1, double Y1, double X2, double Y2, int R, int G, int B, double Alpha);
+
+// A blurred and darkened background for the pop-up: the game's picture (application_surface) drawn several times, shifted
+// around a circle, each with alpha 1/n so the result is the average of the copies (a cheap blur), then a dark veil.
+// T = seconds since it began: the blur and the veil come in over 0.3 s.
+static void DrawBlurBackdrop(double T)
+{
+    const double guiWidth = ReadNumber(g_Yytk->CallBuiltin("display_get_gui_width", {}));
+    const double guiHeight = ReadNumber(g_Yytk->CallBuiltin("display_get_gui_height", {}));
+    const double fade = T < 0.0 ? 0.0 : (T > 1.0 ? 1.0 : T);      // Strength, 0 to 1
+    const double scale = UiScale(guiHeight);
+
+    RValue surface;
+    const bool haveSurface = AurieSuccess(g_Yytk->GetBuiltin("application_surface", g_DrawSelf, NULL_INDEX, surface))
+        && IsTrue(g_Yytk->CallBuiltin("surface_exists", { surface }));
+    if (haveSurface && fade > 0.0)
+    {
+        const double radius = 6.0 * scale * fade;
+        constexpr int kCopies = 13;
+        for (int i = 0; i < kCopies; i++)
+        {
+            const double angle = (i == 0) ? 0.0 : 6.28318530718 * (i - 1) / (kCopies - 1);
+            const double dx = (i == 0) ? 0.0 : std::cos(angle) * radius;
+            const double dy = (i == 0) ? 0.0 : std::sin(angle) * radius;
+            g_Yytk->CallBuiltin("draw_surface_stretched_ext", { surface, RValue(dx), RValue(dy), RValue(guiWidth), RValue(guiHeight),
+                RValue(16777215.0), RValue(1.0 / (i + 1)) });
+        }
+    }
+
+    FillRect(0, 0, guiWidth, guiHeight, 0, 0, 0, 0.5 * fade);
+}
+
+static void DrawPanel(const char* Text, int Bonus, double AnimT = -1.0, double Zoom = 0.0, double Pop = 1.0)
 {
     double left, top, width, height, scale;
     TimerBarRect(left, top, width, height, scale);
+    if (Zoom > 0.0)
+    {
+        // Zoom 0: its place on the right. Zoom 1: the middle of the screen, 1.8 times larger. In between: on its way.
+        const double guiWidth = ReadNumber(g_Yytk->CallBuiltin("display_get_gui_width", {}));
+        const double guiHeight = ReadNumber(g_Yytk->CallBuiltin("display_get_gui_height", {}));
+        const double targetWidth = width * 1.8 * Pop, targetHeight = height * 1.8 * Pop;
+        const double targetLeft = (guiWidth - targetWidth) / 2.0, targetTop = guiHeight * 0.27 - targetHeight / 2.0;     // centered across, above the game's "Pick up" prompt (about 40% down)
+        left += (targetLeft - left) * Zoom;
+        top += (targetTop - top) * Zoom;
+        width += (targetWidth - width) * Zoom;
+        height += (targetHeight - height) * Zoom;
+    }
 
     int frame;
     double targetY;
@@ -449,16 +541,124 @@ static void DrawPanel(const char* Text, int Bonus)
         }
 
     const double my = top + (partHeight / 2.0 + 12.0) * k;     // a little below the middle of the title box
-    ColoredText(left + width / 2.0, my, Text, "ft_standard_14", r, g, b);      // the font of the item titles
+
+    // The flash when the countdown freezes (AnimT = seconds since it did): a bright band sweeping the frame left to
+    // right, a glow, and sparks flying off its edges.
+    constexpr double kFlashSeconds = 1.3, kSweepSeconds = 0.9;
+    const bool animating = AnimT >= 0.0 && AnimT < kFlashSeconds;
+    const double sweep = animating ? (AnimT / kSweepSeconds > 1.0 ? 1.0 : AnimT / kSweepSeconds) : 0.0;
+    const double glow = (animating && AnimT < kSweepSeconds) ? std::sin(3.14159265 * sweep) : 0.0;
+
+    // Text: brighter toward white while the glow is on.
+    ColoredText(left + width / 2.0, my, Text, Zoom > 0.5 ? "ft_standard_16" : "ft_standard_14",
+        r + static_cast<int>((255 - r) * glow * 0.8), g + static_cast<int>((255 - g) * glow * 0.8), b + static_cast<int>((255 - b) * glow * 0.8));
+
+    if (animating)
+    {
+        const double y1 = top + 12.0 * k, y2 = top + (partHeight - 4.0) * k;
+        // The shine is the tier's color at full brightness (so purple shines purple, orange orange...), with a touch of white.
+        const int top3 = (r > g ? (r > b ? r : b) : (g > b ? g : b));
+        const double boost = top3 > 0 ? 255.0 / top3 : 1.0;
+        const int fr = static_cast<int>(r * boost) + (255 - static_cast<int>(r * boost)) * 12 / 100;
+        const int fg = static_cast<int>(g * boost) + (255 - static_cast<int>(g * boost)) * 12 / 100;
+        const int fb = static_cast<int>(b * boost) + (255 - static_cast<int>(b * boost)) * 12 / 100;
+
+        g_Yytk->CallBuiltin("gpu_set_blendmode", { RValue(1.0) });          // bm_add: light, not paint
+        GmColor(fr, fg, fb);
+
+        // Glow over the whole frame.
+        GmAlpha(0.40 * glow);
+        GmRect(left + 4.0 * k, y1, left + width - 4.0 * k, y2);
+
+        // The band: slanted, moving from before the left edge to after the right edge, with a thinner line behind it.
+        if (AnimT < kSweepSeconds)
+        {
+            const double bandWidth = width * 0.16, slope = 0.55;
+            const double centre = left - bandWidth + (width + 2.0 * bandWidth) * sweep;
+            const double step = 2.0 * scale;
+            for (int line = 0; line < 2; line++)
+            {
+                const double offset = line == 0 ? 0.0 : -bandWidth * 1.15;
+                const double w = line == 0 ? bandWidth : bandWidth * 0.18;
+                GmAlpha(line == 0 ? 0.70 : 0.9);
+                for (double y = y1; y < y2; y += step)
+                {
+                    double x1 = centre + offset + slope * (y - (y1 + y2) / 2.0) - w / 2.0;
+                    double x2 = x1 + w;
+                    if (x1 < left + 4.0 * k) x1 = left + 4.0 * k;
+                    if (x2 > left + width - 4.0 * k) x2 = left + width - 4.0 * k;
+                    if (x2 > x1)
+                        GmRect(x1, y, x2, y + step);
+                }
+            }
+        }
+
+        // Sparks: small squares leaving the edges of the frame, fading as they go.
+        for (int i = 0; i < 18; i++)
+        {
+            const double a = std::fmod(i * 0.6180339887, 1.0);                // position along the frame
+            const double delay = 0.15 + std::fmod(i * 0.37, 0.5);
+            const double life = 0.5 + std::fmod(i * 0.23, 0.35);
+            const double t = AnimT - delay;
+            if (t < 0.0 || t > life)
+                continue;
+            const bool upper = (i % 2) == 0;
+            const double angle = (std::fmod(i * 0.754877666, 1.0) - 0.5) * 2.2;     // spread around straight up or down
+            const double speed = (40.0 + std::fmod(i * 0.41, 1.0) * 70.0) * scale;
+            const double px = left + 6.0 * k + a * (width - 12.0 * k) + std::sin(angle) * speed * t;
+            const double py = (upper ? y1 : y2) + (upper ? -1.0 : 1.0) * std::cos(angle) * speed * t * 0.6;
+            const double size = (1.5 + std::fmod(i * 0.29, 1.0) * 1.8) * scale;
+            GmAlpha(1.0 - t / life);
+            GmRect(px, py, px + size, py + size);
+        }
+
+        g_Yytk->CallBuiltin("gpu_set_blendmode", { RValue(0.0) });
+        GmAlpha(1.0);
+    }      // the font of the item titles
 
     GmColor(255, 255, 255);
     GmAlpha(1.0);
     GmAlign(0, 0);
 }
 
+// Where the frame is, T seconds after the countdown froze: 1 = the middle of the screen, 0 = its place on the right. It pops
+// up in the middle at once, stays until 4 s, then travels back to the right in 0.5 s.
+static double ZoomAt(double T)
+{
+    auto ease = [](double x) { x = x < 0.0 ? 0.0 : (x > 1.0 ? 1.0 : x); return x * x * (3.0 - 2.0 * x); };
+    if (T < 0.0) return 0.0;
+    if (T < 4.0) return 1.0;
+    if (T < 4.5) return ease(1.0 - (T - 4.0) / 0.5);
+    return 0.0;
+}
+
+// The pop: the frame grows from 60% to its size in 0.2 s when it appears.
+static double PopAt(double T)
+{
+    if (T < 0.0 || T >= 0.2) return 1.0;
+    const double x = T / 0.2;
+    return 0.6 + 0.4 * x * x * (3.0 - 2.0 * x);
+}
+
 static void DrawTimer()
 {
     char text[96];
+
+    // When the countdown freezes the frame flashes (see DrawPanel); "OK" appears halfway through the flash.
+    static bool wasFrozen = false;
+    static double frozenAt = -1.0;
+    const bool frozenNow = g_FloorRunning && g_IsTemple && g_TimerFrozen;
+    if (frozenNow && !wasFrozen)
+        frozenAt = NowSeconds();
+    wasFrozen = frozenNow;
+    const double sinceFrozen = frozenNow ? NowSeconds() - frozenAt : -1.0;
+    const bool showOk = frozenNow && sinceFrozen >= 0.45;
+
+    // The frame travels to the middle of the screen over a blurred background (drawn first, under the frame).
+    const double zoom = frozenNow ? ZoomAt(sinceFrozen) : 0.0;
+    const double blur = (frozenNow && sinceFrozen < 4.0) ? (sinceFrozen / 0.15 > 1.0 ? 1.0 : sinceFrozen / 0.15) : zoom;
+    if (blur > 0.0)
+        DrawBlurBackdrop(blur);
 
     if (g_FloorRunning && g_IsTemple)
     {
@@ -468,8 +668,8 @@ static void DrawTimer()
         {
             const int remaining = static_cast<int>(std::ceil(tier->seconds - seconds));
             std::snprintf(text, sizeof(text), "%s +%d   %d:%02d%s", Tr("NEXT FLOOR", "\xC3\x89" "TAGE SUIVANT"), tier->bonus,
-                remaining / 60, remaining % 60, g_TimerFrozen ? " OK" : "");      // frozen: the bonus is locked in
-            DrawPanel(text, tier->bonus);
+                remaining / 60, remaining % 60, showOk ? " OK" : "");      // frozen: the bonus is locked in
+            DrawPanel(text, tier->bonus, sinceFrozen, zoom, PopAt(sinceFrozen));
         }
         else if (seconds <= kLastTierSeconds + kExpiredSeconds)
         {
@@ -650,7 +850,7 @@ static size_t g_NoticeOriginal = 0;
 static int g_NoticeKind = 0;            // 0: rooms removed, 1: none (floor already at the minimum), 2: removed down to the minimum
 static double g_NoticeUntil = 0.0;
 static bool g_NoticePending = false;    // the countdown of the notice starts when it is first drawn
-static constexpr double kNoticeSeconds = 8.0;
+static constexpr double kNoticeSeconds = 3.0;       // how long the rooms message stays in the middle of the screen
 static void SyncSaveSlot();   // follows the save slot, defined with the save file code
 
 // Whole rooms removed by the current upgrade level.
@@ -903,8 +1103,8 @@ static void DrawRoomNotice()
         std::snprintf(text, sizeof(text), Tr("No room removed: already at the minimum (%zu rooms)",
             "Aucune pi" FR_E_GRAVE "ce retir" FR_E_ACUTE "e : d" FR_E_ACUTE "j" FR_A_GRAVE " au minimum (%zu pi" FR_E_GRAVE "ces)"), g_NoticeKept);
     else if (g_NoticeKind == 2)
-        std::snprintf(text, sizeof(text), Tr("-%zu room%s: %zu instead of %zu (minimum reached)",
-            "-%zu pi" FR_E_GRAVE "ce%s : %zu au lieu de %zu (minimum atteint)"), removed, removed > 1 ? "s" : "", g_NoticeKept, g_NoticeOriginal);
+        std::snprintf(text, sizeof(text), Tr("-%zu room%s: %zu instead of %zu",
+            "-%zu pi" FR_E_GRAVE "ce%s : %zu au lieu de %zu"), removed, removed > 1 ? "s" : "", g_NoticeKept, g_NoticeOriginal);
     else
         std::snprintf(text, sizeof(text), Tr("-%zu room%s: %zu instead of %zu",
             "-%zu pi" FR_E_GRAVE "ce%s : %zu au lieu de %zu"), removed, removed > 1 ? "s" : "", g_NoticeKept, g_NoticeOriginal);
@@ -913,11 +1113,19 @@ static void DrawRoomNotice()
     const double guiHeight = ReadNumber(g_Yytk->CallBuiltin("display_get_gui_height", {}));
     double barLeft, barTop, barWidth, barHeight, barScale;
     TimerBarRect(barLeft, barTop, barWidth, barHeight, barScale);
-    (void)guiWidth;
-    (void)guiHeight;
 
-    // The game's own font and text script (sharp letters), in a flat color, centered under the timer's frame.
-    ColoredText(barLeft + barWidth / 2.0, barTop + barHeight + 16.0 * barScale, text, "ft_standard_12", 120, 255, 200);
+    // The game's own font and text script (sharp letters), in a flat color, centered under the timer's frame. (Setting the last
+    // argument of the text call to 0 to remove the shadow made the text disappear: it stays at 1.)
+    SpacedText(barLeft + barWidth / 2.0, barTop + barHeight + 20.0 * barScale, text, "ft_standard_14", 120, 255, 200, 2.0 * barScale);
+
+    // And in the middle of the screen, a bit above the hero, for the first 3 seconds of the floor.
+    if (g_NoticePending)
+    {
+        g_NoticePending = false;
+        g_NoticeUntil = NowSeconds() + kNoticeSeconds;
+    }
+    if (NowSeconds() < g_NoticeUntil)
+        SpacedText(guiWidth / 2.0, guiHeight * 0.30, text, "ft_standard_16", 120, 255, 200, 2.5 * barScale);
     GmAlpha(1.0);
     GmAlign(0, 0);
     GmColor(255, 255, 255);
@@ -1373,7 +1581,7 @@ static void GText(double X, double Y, const char* Content, const char* Font = "f
 {
     static PFUNC_YYGMLScript drawText = FindGameScript("gml_Script_scr_draw_text");
     RunGameScript(drawText, { RValue(X), RValue(Y), RValue(Content), RValue(1.0), RValue(1.0), RValue(Font), RValue(static_cast<double>(Align)),
-        RValue(1.0), RValue(0.0), RValue(1.0), RValue(Color), RValue("black"), RValue(1.0), RValue(false) });
+        RValue(1.0), RValue(0.0), RValue(1.0), RValue(Color), RValue("black"), RValue(g_TextShadow), RValue(false) });
 }
 
 // Width and height of text as the game draws it, in layout units.

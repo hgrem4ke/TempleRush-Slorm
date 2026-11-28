@@ -55,7 +55,8 @@ Le prix payé pour chaque rang est enregistré : un changement de prix dans une 
 Descendre d'un rang rend la pièce correspondante, à partir de l'étage suivant.
 
 **Pendant un étage**, une ligne sous le minuteur indique ce que l'amélioration a fait, tant que tu le joues :
-« -2 pièces : 4 au lieu de 6 », « … (minimum atteint) » ou « Aucune pièce retirée : déjà au minimum ».
+« -2 pièces : 4 au lieu de 6 » ou « Aucune pièce retirée : déjà au minimum (3 pièces) ». Le même message s'affiche aussi
+au milieu de l'écran pendant les 3 premières secondes de l'étage.
 
 Le sélecteur **Langue** en haut à gauche de la page change sa langue (il est mémorisé ; la première fois, il
 suit la langue de Windows). Échap, le bouton X ou un clic en dehors de la page la ferme.
@@ -84,6 +85,10 @@ est gardé, donc marcher jusqu'à l'autel et ramasser le Slorm ne te coûte rien
 | `ÉTAGE SUIVANT +3` | après la fin de l'étage : le bonus obtenu (affiché 6 secondes) |
 
 Il ne s'affiche que dans Le Temple du Slorm, pas dans le Champ de Bataille ni dans la Grande Forge.
+
+**Quand le décompte se fige** (dernière pièce terminée), le cadre brille de la couleur de son bonus : une bande lumineuse le
+balaie de gauche à droite, avec une lueur et des étincelles, et « OK » apparaît. En même temps il **apparaît au milieu de
+l'écran**, sur un fond flou et assombri, y reste 4 secondes, puis retourne à sa place à droite.
 
 **Étages de boss.** Le jeu a un boss tous les 50 étages (50, 100 et 150) et lance une partie sur ton étage le plus haut.
 Un bonus ne te fait jamais passer au-dessus d'un étage de boss : il s'arrête une marche avant, pour que tu puisses
@@ -127,6 +132,11 @@ Visual Studio 2022 ou plus récent, avec « Développement Desktop en C++ ». Ou
 et compile en **Release / x64**. Les en-têtes Aurie et YYToolkit v5.0.0c sont dans `include/`.
 
 ## Historique des versions
+
+### 1.3.2
+- Quand le décompte se fige, le cadre brille de la couleur de son bonus (une bande lumineuse, une lueur et des étincelles) et « OK » apparaît.
+- En même temps le cadre apparaît au milieu de l'écran, sur un fond flou et assombri, pendant 4 secondes, puis retourne à droite.
+- Le message sur les pièces retirées s'affiche aussi au milieu de l'écran pendant les 3 premières secondes de l'étage, avec des lettres espacées, et ne dit plus « (minimum atteint) ».
 
 ### 1.3.1
 - Le bouton d'ouverture est maintenant une boîte à cadre doré **Temple rush** (le cadre et la police du jeu) sur le portrait du PNJ, centrée dessus.
